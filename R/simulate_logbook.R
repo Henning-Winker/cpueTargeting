@@ -34,6 +34,13 @@
 #' * `trips`: trips per year (default: an increase, cut by 20% with the
 #'   closure); `preference`: how strongly effort concentrates on the most
 #'   valuable cells and tactics.
+#' * `trips_type`: optional matrix of trips by year (rows, `n_years`) and
+#'   vessel type (columns named as `vessel_types`), e.g. known effort
+#'   histories by gear. It replaces `trips`: each type then makes its own
+#'   number of trips (with lognormal noise `trips_cv`) instead of a share of
+#'   the total in proportion to its active vessels.
+#' * `shallow_depth`: depth (m) separating "shallow" from "deep" in the
+#'   habitat label of `trips` (default 150).
 #' * `closure`: year, depth range and tactics of a spatial closure (default:
 #'   sediment gear banned deeper than 300 m from year 17).
 #' * `logbook`: how trips are reported (see [simulate_logbook()]).
@@ -95,11 +102,13 @@ logbook_settings <- function() {
     creep = 0.02,                # efficiency gain per year of later entry
     exit_share = 0.2,
     trips = NULL,                # trips per year (one value per year), default curve
+    trips_type = NULL,           # optional years x vessel types matrix of trips
     trips_cv = 0.1,
     effort_season_amp = 0.3,     # more trips in summer
     hours_mean = 8, hours_cv = 0.3,
     preference = 1.5,
     closure = list(year = 17, depth = c(300, Inf), tactics = "Sediment"),
+    shallow_depth = 150,         # depth separating shallow and deep habitats (label only)
     tweedie_power = 1.3, tweedie_phi = 1,
     logbook = list(
       obs_res = 5,               # positions reported as centres of obs_res x obs_res blocks
@@ -129,13 +138,23 @@ logbook_settings <- function() {
 #' fishing day of the month, at most one trip per vessel and day where
 #' possible) and a landing hour (departure + hours fished + travel).
 #'
+#' **Landing-site loyalty.** `site_loyalty` (by vessel type, default 1) is
+#' the share of a vessel's trips that leave from and land at its home site.
+#' The other trips move to a site chosen in proportion to its attractiveness
+#' for the vessel type: the sum over cells of expected value^`preference` x
+#' reach from the site. Migrant or nomadic fishers (e.g. gillnetters
+#' following fish along the coast) have low site loyalty; `trips$home_site`
+#' and `trips$site` then differ.
+#'
 #' With `landing = NULL` (default) the simulator is unchanged, seed for seed.
 #'
 #' @param vessel_types Names of the vessel types (segments), which must match
 #'   `settings$vessel_types`. The defaults fit [logbook_settings()].
 #' @param range Fishing range of each vessel type, in cells.
+#' @param site_loyalty Share of each vessel type's trips that use its home
+#'   landing site (default 1 for all types).
 #' @return A list with `sites` (site, type, x, y in cells), `site_mix` (site
-#'   types x vessel types), `range`, `range_shape`, `cell_km` and `calendar`
+#'   types x vessel types), `range`, `site_loyalty`, `range_shape`, `cell_km` and `calendar`
 #'   (`days_off`, ISO weekdays without fishing; `depart`, range of departure
 #'   hours; `speed_kmh`).
 #' @export
@@ -148,7 +167,8 @@ logbook_settings <- function() {
 #' sim$Plots$sites
 #' }
 landing_settings <- function(vessel_types = c("demersal", "pelagic", "mixed"),
-                             range = c(demersal = 10, pelagic = 30, mixed = 15)) {
+                             range = c(demersal = 10, pelagic = 30, mixed = 15),
+                             site_loyalty = NULL) {
   types <- c("Harbour", "Beach", "Jetty")
   mix <- matrix(1, 3, length(vessel_types), dimnames = list(types, vessel_types))
   list(
@@ -157,6 +177,8 @@ landing_settings <- function(vessel_types = c("demersal", "pelagic", "mixed"),
                        stringsAsFactors = FALSE),
     site_mix = mix,
     range = range[vessel_types],
+    site_loyalty = if (is.null(site_loyalty)) stats::setNames(rep(1, length(vessel_types)), vessel_types)
+                   else site_loyalty[vessel_types],
     range_shape = "decay",
     cell_km = 2.5,
     calendar = list(days_off = 7, depart = c(4, 7), speed_kmh = 15)
@@ -324,8 +346,16 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
   trip_counter <- 0L
   for (yr in seq_len(ny_yr)) {
     true_b[yr, ] <- colSums(biomass)
-    n_trips <- round(trips_year[yr] * stats::rlnorm(1, -sig_t^2 / 2, sig_t))
-    trips_m <- stats::rmultinom(1, n_trips, month_w)[, 1]
+    if (is.null(s$trips_type)) {
+      n_trips <- round(trips_year[yr] * stats::rlnorm(1, -sig_t^2 / 2, sig_t))
+      trips_m <- stats::rmultinom(1, n_trips, month_w)[, 1]
+    } else {
+      # known trips by vessel type: types x months
+      tt <- s$trips_type[yr, names(s$vessel_types)]
+      tt <- round(tt * stats::rlnorm(length(tt), -sig_t^2 / 2, sig_t))
+      trips_tm <- vapply(tt, function(n) stats::rmultinom(1, n, month_w)[, 1], numeric(12))
+      trips_m <- rowSums(trips_tm)
+    }
     closed <- rep(FALSE, n_cells)
     if (!is.null(s$closure) && yr >= s$closure$year) {
       closed <- depth >= s$closure$depth[1] & depth <= s$closure$depth[2]
@@ -337,7 +367,11 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
       b_av <- sweep(biomass, 2, avail[m, ], `*`)
       value <- (b_av * matrix(price[yr, ], n_cells, ns, byrow = TRUE)) %*% t(q_tac)
       if (any(closed)) value[closed, intersect(s$closure$tactics, tac_names)] <- 0
-      n_type <- stats::rmultinom(1, trips_m[m], as.numeric(table(act_types)))[, 1]
+      n_type <- if (is.null(s$trips_type)) {
+        stats::rmultinom(1, trips_m[m], as.numeric(table(act_types)))[, 1]
+      } else {
+        trips_tm[m, levels(act_types)] * (as.numeric(table(act_types)) > 0)
+      }
       names(n_type) <- levels(act_types)
       month_sets <- list()
       for (ty in names(n_type)[n_type > 0]) {
@@ -352,14 +386,30 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
           pool_all <- active[act_types == ty]
           # without landing sites: one group; with: trips split among home sites
           parts <- if (is.null(land)) {
-            list(list(n = groups[[g]]$n, pool = pool_all, site = NA_integer_))
+            list(list(n = groups[[g]]$n, pool = pool_all, site = NA_integer_, home = NA_integer_))
           } else {
             vs <- v_site[pool_all]
             us <- sort(unique(vs))
             nn <- stats::rmultinom(1, groups[[g]]$n, tabulate(match(vs, us)))[, 1]
-            lapply(seq_along(us), function(i) {
-              list(n = nn[i], pool = pool_all[vs == us[i]], site = us[i])
-            })
+            sl <- if (is.null(land$site_loyalty)) 1 else land$site_loyalty[[ty]]
+            if (sl >= 1) {
+              lapply(seq_along(us), function(i) {
+                list(n = nn[i], pool = pool_all[vs == us[i]], site = us[i], home = us[i])
+              })
+            } else {
+              # away trips go to sites in proportion to their attractiveness
+              attract <- as.vector(crossprod(reach[[ty]], rowSums(w_all)))
+              unlist(lapply(seq_along(us), function(i) {
+                n_away <- stats::rbinom(1, nn[i], 1 - sl)
+                away <- if (n_away > 0 && sum(attract) > 0) {
+                  stats::rmultinom(1, n_away, attract)[, 1]
+                } else rep(0, nrow(st))
+                away[us[i]] <- away[us[i]] + nn[i] - n_away
+                lapply(which(away > 0), function(j) {
+                  list(n = away[j], pool = pool_all[vs == us[i]], site = j, home = us[i])
+                })
+              }), recursive = FALSE)
+            }
           }
           for (pt in parts) {
           if (pt$n == 0) next
@@ -390,11 +440,12 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
             wt <- w[, t]
             if (length(j) && sum(wt) > 0) cell2[j] <- sample.int(n_cells, length(j), TRUE, prob = wt)
           }
-          month_sets[[paste(ty, g, pt$site)]] <- data.frame(
+          month_sets[[paste(ty, g, pt$home, pt$site)]] <- data.frame(
             trip = c(trip, trip[two]), set = rep(1:2, c(k, sum(two))),
             year = yr, month = m, vessel = c(vessel, vessel[two]),
             vessel_type = ty, loyal = g == "home", tactic = c(tac, tac2[two]),
-            cell = c(cell, cell2[two]), site = pt$site, stringsAsFactors = FALSE)
+            cell = c(cell, cell2[two]), site = pt$site, home_site = pt$home,
+            stringsAsFactors = FALSE)
           }
         }
       }
@@ -423,7 +474,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
   first <- sets[sets$set == 1, ]
   first <- first[match(as.integer(rownames(trip_catch)), first$trip), ]
   second <- sets[sets$set == 2, ]
-  shallow <- depth < 150
+  shallow <- depth < s$shallow_depth
   trips <- data.frame(
     trip = first$trip, year = first$year + s$start_year - 1, month = first$month,
     vessel = first$vessel, vessel_type = first$vessel_type, loyal = first$loyal,
@@ -479,6 +530,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
   if (!is.null(land)) {
     cal <- land$calendar
     trips$site <- st$site[first$site]
+    trips$home_site <- st$site[first$home_site]
     trips$site_type <- st$type[first$site]
     trips$distance <- d_site[cbind(first$cell, first$site)] * land$cell_km
     fdays <- list()
@@ -500,7 +552,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
     depart <- stats::runif(nrow(trips), cal$depart[1], cal$depart[2])
     trips$hour <- pmin(depart + trips$hours + 2 * trips$distance / cal$speed_kmh, 23.9)
     meta <- trips[c("trip", "date", "year", "quarter", "month", "week", "weekday", "hour",
-                    "site", "site_type", "vessel", "vessel_type", "hours", "tactic",
+                    "site", "site_type", "home_site", "vessel", "vessel_type", "hours", "tactic",
                     "tactic2", "n_sets", "depth", "habitat", "distance")]
     meta$vessel <- sprintf("V%02d", meta$vessel)
     landings <- data.frame(meta, W = rowSums(kg_true), kg_true, check.names = FALSE)
@@ -549,8 +601,8 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
 merge_logbook_settings <- function(settings) {
   if (!is.list(settings)) stop("`settings` must be a list.", call. = FALSE)
   def <- logbook_settings()
-  whole <- c("species", "tactics", "price", "trips", "closure", "vessel_types", "home",
-             "loyalty", "landing")
+  whole <- c("species", "tactics", "price", "trips", "trips_type", "closure", "vessel_types",
+             "home", "loyalty", "landing")
   # earlier versions: `allowed` = home tactics without leaving them
   if (!is.null(settings$allowed) && is.null(settings$home)) {
     settings$home <- settings$allowed
@@ -582,6 +634,15 @@ merge_logbook_settings <- function(settings) {
     stop("`loyalty` needs a value between 0 and 1 for every vessel type.", call. = FALSE)
   }
   if (s$n_years < 4) stop("`n_years` must be at least 4.", call. = FALSE)
+  if (!is.null(s$trips_type)) {
+    tt <- as.matrix(s$trips_type)
+    if (nrow(tt) != s$n_years || !all(names(s$vessel_types) %in% colnames(tt)) ||
+        any(tt < 0, na.rm = TRUE) || anyNA(tt[, names(s$vessel_types)])) {
+      stop("`trips_type` needs n_years rows and a non-negative column for every vessel type.",
+           call. = FALSE)
+    }
+    s$trips_type <- tt
+  }
   if (!is.null(s$landing)) {
     l <- s$landing
     vt <- names(s$vessel_types)
@@ -599,6 +660,11 @@ merge_logbook_settings <- function(settings) {
     }
     if (!all(vt %in% names(l$range))) {
       stop("`landing$range` needs a value for every vessel type.", call. = FALSE)
+    }
+    if (!is.null(l$site_loyalty) &&
+        (!all(vt %in% names(l$site_loyalty)) || any(l$site_loyalty < 0 | l$site_loyalty > 1))) {
+      stop("`landing$site_loyalty` needs a value between 0 and 1 for every vessel type.",
+           call. = FALSE)
     }
   }
   s

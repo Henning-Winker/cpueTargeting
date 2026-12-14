@@ -1,5 +1,23 @@
 # cpueTargeting (development version)
 
+## Multi-gear reef logbook (FLOSS reef example)
+
+* `simulate_logbook()`: `trips_type`, a years x vessel types matrix of trips,
+  gives known effort histories by gear (each type makes its own trips instead
+  of a share of the total); landing-site loyalty (`landing$site_loyalty`,
+  also in `landing_settings()`): the other trips leave from the site with the
+  best reachable grounds, and `trips` and `landings` get `home_site`;
+  `shallow_depth` sets the shallow/deep habitat label.
+* `reef_logbook_settings()`: a coral-reef small-scale fishery with the four
+  species (rabbitfish, emperor, snapper, blacktip reef shark) and three gears
+  (trap, hook and line, gillnet) of the FLOSS reef example; ranges trap 8 km,
+  hook and line 16 km, gillnet 30 km; gillnetters least loyal to their
+  landing site. `floss_effort()` gives the FLOSS effort shapes by gear.
+* `tune_logbook_q()` tunes species catchability to target depletion;
+  `reef_mmsy_inputs()` turns a run into the tables of an mmsyFM system
+  (seabed, carrying capacity, gear x depth metiers, sites, fleet, status).
+* `inst/scripts/run_reef.R`: the training example.
+
 ## Consistency checks over the time series
 
 * `data_consistency()`: runs the three checks below on a `cpue_data` object
