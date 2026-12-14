@@ -243,7 +243,8 @@ fit_cpue <- function(x, species, models = NULL, terms = NULL, vessel = FALSE,
 reference_grid <- function(d, vars, average_over, max_ref, seed) {
   parts <- list()
   if (all(c("pos_x", "pos_y") %in% vars)) {
-    parts$space <- unique(d[, c("pos_x", "pos_y")])
+    # operations without a position are not part of the spatial reference
+    parts$space <- unique(stats::na.omit(d[, c("pos_x", "pos_y")]))
     vars <- setdiff(vars, c("pos_x", "pos_y"))
   }
   for (v in vars) {

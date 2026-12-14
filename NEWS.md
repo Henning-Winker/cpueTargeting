@@ -16,7 +16,11 @@
 * `tune_logbook_q()` tunes species catchability to target depletion;
   `reef_mmsy_inputs()` turns a run into the tables of an mmsyFM system
   (seabed, carrying capacity, gear x depth metiers, sites, fleet, status).
-* `inst/scripts/run_reef.R`: the training example.
+* `vignettes/reef-example.Rmd` (worked example) and `inst/scripts/run_reef.R`
+  (replicates).
+* `fit_cpue()`: operations without a position no longer make the index of a
+  spatial model (`+S`) `NA`; they are left out of the spatial reference grid
+  (the spatial model itself drops them, as before).
 
 ## Consistency checks over the time series
 

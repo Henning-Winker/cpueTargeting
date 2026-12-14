@@ -12,7 +12,9 @@ vignettes <- c(bathymetric = "vignettes/bathymetric-example.Rmd",
                # these simulate their own data (no pre-run results needed)
                real_data = "vignettes/real-data-guide.Rmd",
                logbook_om = "vignettes/logbook-om-guide.Rmd",
-               logbook = "vignettes/logbook-example.Rmd")
+               logbook = "vignettes/logbook-example.Rmd",
+               # loads rdata/reef_replicates.rds from run_reef.R if present
+               reef = "vignettes/reef-example.Rmd")
 for (v in vignettes) {
   rmarkdown::render(v, output_dir = "docs", envir = new.env(),
                     output_options = list(self_contained = TRUE))
