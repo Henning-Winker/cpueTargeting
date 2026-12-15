@@ -1,6 +1,7 @@
 # Coral-reef multi-gear logbook (FLOSS reef example) ------------------------------------
 # Traps, hook and line and gillnets with known effort histories by gear (FLOSS shapes),
-# landing sites, gear-specific fishing ranges and landing-site loyalty. The same fishery
+# landing sites, gear-specific fishing ranges (expanding for hook and line and gillnets:
+# a targeting effect) and landing-site loyalty. The same fishery
 # is the reef_system() of mmsyFM. Worked example: vignettes/reef-example.Rmd.
 #
 # This script runs the replicates of Part 3 of the vignette: every species with its main

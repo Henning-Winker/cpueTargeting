@@ -115,11 +115,22 @@ accordingly:
 | Gear | Range | Site loyalty | Interpretation |
 |---|---|---|---|
 | Trap | 8 km | 0.95 | small canoes, fish in front of the village |
-| Hook and line | 16 km | 0.90 | paddle or sail canoes, reach the reef edge and slope |
-| Gillnet | 30 km | 0.60 | motorised; migrant netters follow fish along the coast |
+| Hook and line | 8 km to 16 km (1985-2010) | 0.90 | from paddle to motorised canoes: onto the reef edge and slope |
+| Gillnet | 15 km to 30 km (1995-2020) | 0.60 | motorised; migrant netters follow fish along the coast |
 
 Site loyalty is the share of trips from the home site; the other trips leave
 from (and land at) the site with the best reachable grounds for the gear.
+
+**Range expansion.** The ranges of hook and line and gillnets grow over
+time (`expansion`, built with `ramp_by_year()`): engines, bigger canoes and
+GPS let the hook-and-line fleet move from the lagoon and reef onto the slope
+and the offshore banks, where the snapper lives, and let gillnetters reach
+hotspots further along the coast. Nothing in the recorded effort (trips,
+hours) shows it. It is a **targeting effect** within the gear (the catch
+composition shifts towards snapper) and a **hidden increase in fishing
+power** (better grounds per trip). A hidden efficiency trend that is the same
+for a whole fleet can be added with `efficiency`, but no standardisation of
+the logbook can separate it from abundance.
 
 ```{r simulate}
 sim <- simulate_logbook(s, seed = 1)
@@ -131,9 +142,20 @@ with(sim$trips, round(sapply(split(distance, vessel_type), quantile, c(0.5, 0.9)
 plot_landing_sites(sim)
 ```
 
-The true biomass trajectories (relative to B0) follow the effort history:
-the line-caught species are fished down in the 1990s and recover after the
-cuts, while the shark keeps declining as gillnet effort rises.
+The hook-and-line catch shifts from emperor in the lagoon and on the reef
+to snapper on the slope as the range grows:
+
+```{r composition, fig.height = 3.5}
+hl_trips <- sim$trips$trip[sim$trips$vessel_type == "handline"]
+comp <- aggregate(kg ~ year + species, subset(sim$logbook, trip %in% hl_trips), sum)
+ggplot(comp, aes(year, kg, fill = species)) + geom_area(position = "fill") +
+  labs(x = "Year", y = "Share of hook-and-line catch", fill = NULL) + theme_bw()
+```
+
+The true biomass trajectories (relative to B0) follow the effort history
+and the range expansion: the line-caught species are fished down in the
+1990s and recover after the cuts, while the shark keeps declining as gillnet
+effort and range grow.
 
 ```{r truth, fig.height = 3.5}
 B0 <- setNames(s$species$B0, s$species$species)
@@ -236,38 +258,57 @@ ggplot(rmse, aes(model, err)) + geom_boxplot(outlier.size = 0.8) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
-```{r reps-trend, eval = have_reps}
-# Bias in the 2006-2025 trend (percent per year: index minus truth), median over replicates
-rec <- reps[reps$year >= 2006, ]
+```{r reps-trend, eval = have_reps, results = "asis"}
+# Bias in the trend (percent per year: index minus truth), median over replicates
 slope <- function(y, t) unname(coef(lm(log(y) ~ t))[2])
-tb <- do.call(rbind, lapply(split(rec, list(rec$case, rec$model, rec$seed), drop = TRUE),
-  function(d) data.frame(case = d$case[1], model = d$model[1],
-                         bias = 100 * (slope(d$relative, d$year) - slope(d$true_rel, d$year)),
-                         true = 100 * slope(d$true_rel, d$year))))
-tt <- aggregate(bias ~ case + model, tb, median)
-tt <- reshape(tt, idvar = "case", timevar = "model", direction = "wide")
-tt$true <- aggregate(true ~ case, tb, median)$true
-knitr::kable(tt, digits = 1, row.names = FALSE,
-             col.names = c("Species (gear)", levels(reps$model), "True trend"),
-             caption = "Trend 2006-2025: bias of the index (% per year) and the true trend")
+trend_bias <- function(lo, hi) {
+  rec <- reps[reps$year >= lo & reps$year <= hi, ]
+  tb <- do.call(rbind, lapply(split(rec, list(rec$case, rec$model, rec$seed), drop = TRUE),
+    function(d) data.frame(case = d$case[1], model = d$model[1],
+                           bias = 100 * (slope(d$relative, d$year) - slope(d$true_rel, d$year)),
+                           true = 100 * slope(d$true_rel, d$year))))
+  tt <- reshape(aggregate(bias ~ case + model, tb, median), idvar = "case",
+                timevar = "model", direction = "wide")
+  tt$true <- aggregate(true ~ case, tb, median)$true
+  tt
+}
+for (p in list(c(1990, 2010), c(2006, 2025))) {
+  cat(knitr::kable(trend_bias(p[1], p[2]), digits = 1, row.names = FALSE,
+        col.names = c("Species (gear)", levels(reps$model), "True trend"),
+        caption = sprintf("Trend %d-%d: bias of the index and true trend (%% per year)", p[1], p[2])),
+      sep = "\n")
+  cat("\n\n")
+}
+```
+
+```{r snapper-reps, eval = have_reps, fig.height = 3.5}
+sn <- subset(reps, species == "Lutjanus bohar" & gear == "handline" &
+             model %in% c("Base", "DPC+S", "Cluster+S"))
+traj <- aggregate(cbind(relative, true_rel) ~ model + year, sn, median)
+ggplot(traj, aes(year)) + geom_line(aes(y = true_rel), linewidth = 1.2, colour = "black") +
+  geom_line(aes(y = relative, colour = model), linewidth = 0.8) +
+  labs(x = "Year", y = "Relative index (median of 10)", colour = NULL,
+       title = "Snapper, hook and line: true biomass (black) and indices") + theme_bw()
 ```
 
 **What the replicates show.**
 
-* All indices follow the truth closely (log errors of 0.07-0.20) and the
-  2006-2025 trend is off by less than 1.5% per year, against true trends of
-  -1.7% (shark) to +4.2% (emperor) per year. In this fishery, targeting
-  within a gear comes only from where it fishes; prices are constant.
-* The targeting covariates help where a gear fishes several habitats with
-  different species: hook-and-line snapper (Base 0.20, DPC+S 0.14) and the
-  gillnet shark (0.15 against 0.12). They do not help, or slightly hurt,
-  where the gear fishes one habitat: for trap rabbitfish the PCs absorb part
-  of the abundance signal (DPC+S 0.10 against 0.09) while the clusters do
-  best (0.07).
+* **The range expansion makes the hook-and-line snapper index
+  hyperstable.** Over 1990-2010 the snapper declines by about 5% per year,
+  but as the fleet moves onto the slope its catch per trip holds up:
+  nominal and `Base` indices miss the decline by about 5% per year, and
+  `Covariates` (month, landing site) do not help. The catch-composition
+  models recover the trend (`DPC+S` and `Cluster+S` within 0.4% per year)
+  and halve the error over the series.
+* **Gillnet expansion matters less for the shark,** because the shark lives
+  on the reef edge everywhere along the coast; the targeting models still
+  lower the error (about 0.15 to 0.11).
+* **Where a gear fishes one habitat** (traps on rabbitfish) there is no
+  shift in composition to correct: the PCs absorb part of the abundance
+  signal (`DPC+S` slightly worse), the clusters do best.
 * `Base` equals the nominal index: a Tweedie GAM with year only reproduces
-  the mean CPUE by year. `site` (with month) changes little, because each
-  canoe fishes in front of its home site and the site mix of the fleet is
-  stable.
-* A harder test is a shift in targeting within a gear, e.g. an export price
-  for snapper from 2005 (`reef_logbook_settings(price = )`), or gillnetters
-  moving between sites as abundance changes (lower `site_loyalty`).
+  the mean CPUE by year.
+* A hidden efficiency trend common to a whole fleet
+  (`reef_logbook_settings(efficiency = )`) cannot be corrected from the
+  logbook: it moves catch rates of every species in every habitat together,
+  like abundance. It needs outside information (vessel or gear surveys).

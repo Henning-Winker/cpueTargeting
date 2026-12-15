@@ -30,3 +30,25 @@ test_that("site loyalty 1 keeps every trip at its home site", {
   sim <- simulate_logbook(s, seed = 3, plots = FALSE)
   expect_true(all(sim$trips$site == sim$trips$home_site))
 })
+
+test_that("range expansion moves hook and line deeper; efficiency trend is accepted", {
+  yrs <- 2001:2010
+  trips <- floss_effort(years = yrs, scale = c(trap = 40, handline = 60, gillnet = 40))
+  s <- reef_logbook_settings(trips = trips,
+                             expansion = list(handline = list(start = 2, from = 2002, to = 2008)),
+                             efficiency = list(gillnet = list(end = 1.5, from = 2001, to = 2010)))
+  expect_true(is.matrix(s$landing$range))
+  expect_equal(unname(s$landing$range["2001", "handline"]), 2)
+  expect_equal(unname(s$landing$range["2010", "handline"]), 8)
+  expect_equal(unname(s$efficiency_type["2010", "gillnet"]), 1.5)
+  sim <- simulate_logbook(s, seed = 4, plots = FALSE)
+  d <- tapply(sim$trips$distance[sim$trips$vessel_type == "handline"],
+              sim$trips$year[sim$trips$vessel_type == "handline"], mean)
+  expect_gt(d[["2010"]], d[["2001"]])
+  expect_equal(reef_mmsy_inputs(sim, final = 2)$fleet$range_km[2], 16)
+})
+
+test_that("ramp_by_year holds, ramps and holds", {
+  r <- ramp_by_year(2000:2004, start = c(a = 1), end = c(a = 3), from = 2001, to = 2003)
+  expect_equal(as.numeric(r[, "a"]), c(1, 1, 2, 3, 3))
+})

@@ -4,10 +4,13 @@
 \alias{plot_landing_sites}
 \title{Map of landing sites and fishing ranges}
 \usage{
-plot_landing_sites(sim)
+plot_landing_sites(sim, year = NULL)
 }
 \arguments{
 \item{sim}{Output of \code{\link[=simulate_logbook]{simulate_logbook()}} with landing sites.}
+
+\item{year}{Calendar year of the ranges drawn, where they change over time
+(default: the last year).}
 }
 \value{
 A ggplot.

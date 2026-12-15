@@ -41,6 +41,12 @@
 #'   the total in proportion to its active vessels.
 #' * `shallow_depth`: depth (m) separating "shallow" from "deep" in the
 #'   habitat label of `trips` (default 150).
+#' * `efficiency_type`: optional matrix of catchability multipliers by year
+#'   (rows) and vessel type (columns), e.g. from [ramp_by_year()]: a hidden
+#'   increase in fishing power of a whole fleet (gear, engines, GPS,
+#'   electronics) that the recorded effort does not show. It is the same for
+#'   every vessel of a type in a year, so a standardisation by year cannot
+#'   separate it from abundance.
 #' * `closure`: year, depth range and tactics of a spatial closure (default:
 #'   sediment gear banned deeper than 300 m from year 17).
 #' * `logbook`: how trips are reported (see [simulate_logbook()]).
@@ -103,6 +109,7 @@ logbook_settings <- function() {
     exit_share = 0.2,
     trips = NULL,                # trips per year (one value per year), default curve
     trips_type = NULL,           # optional years x vessel types matrix of trips
+    efficiency_type = NULL,      # optional years x vessel types catchability multipliers
     trips_cv = 0.1,
     effort_season_amp = 0.3,     # more trips in summer
     hours_mean = 8, hours_cv = 0.3,
@@ -146,11 +153,19 @@ logbook_settings <- function() {
 #' following fish along the coast) have low site loyalty; `trips$home_site`
 #' and `trips$site` then differ.
 #'
+#' **Range expansion.** `range` may also be a matrix of ranges by year
+#' (rows, `n_years`) and vessel type (columns), e.g. from [ramp_by_year()]:
+#' motorisation, bigger boats or GPS let a fleet reach grounds further
+#' offshore or further along the coast over time. Its catch composition then
+#' shifts (a targeting effect) and its catch per trip can rise with no change
+#' in the effort recorded (a hidden increase in fishing power).
+#'
 #' With `landing = NULL` (default) the simulator is unchanged, seed for seed.
 #'
 #' @param vessel_types Names of the vessel types (segments), which must match
 #'   `settings$vessel_types`. The defaults fit [logbook_settings()].
-#' @param range Fishing range of each vessel type, in cells.
+#' @param range Fishing range of each vessel type, in cells: a named vector,
+#'   or a matrix of years x vessel types for a range that changes over time.
 #' @param site_loyalty Share of each vessel type's trips that use its home
 #'   landing site (default 1 for all types).
 #' @return A list with `sites` (site, type, x, y in cells), `site_mix` (site
@@ -176,7 +191,7 @@ landing_settings <- function(vessel_types = c("demersal", "pelagic", "mixed"),
                        x = 0.5, y = round(seq(3, 38, length.out = 9)),
                        stringsAsFactors = FALSE),
     site_mix = mix,
-    range = range[vessel_types],
+    range = if (is.matrix(range)) range[, vessel_types, drop = FALSE] else range[vessel_types],
     site_loyalty = if (is.null(site_loyalty)) stats::setNames(rep(1, length(vessel_types)), vessel_types)
                    else site_loyalty[vessel_types],
     range_shape = "decay",
@@ -320,11 +335,14 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
       sample.int(nrow(st), 1, prob = p)
     }, integer(1))
     d_site <- sqrt(outer(x, st$x, "-")^2 + outer(y, st$y, "-")^2)  # cells
-    reach <- lapply(stats::setNames(names(s$vessel_types), names(s$vessel_types)),
-                    function(ty) {
-      r <- land$range[[ty]]
-      if (identical(land$range_shape, "hard")) (d_site <= r) * 1 else exp(-(d_site / r)^2)
-    })
+    range_by_year <- is.matrix(land$range)
+    make_reach <- function(yr) {
+      lapply(stats::setNames(names(s$vessel_types), names(s$vessel_types)), function(ty) {
+        r <- if (range_by_year) land$range[yr, ty] else land$range[[ty]]
+        if (identical(land$range_shape, "hard")) (d_site <= r) * 1 else exp(-(d_site / r)^2)
+      })
+    }
+    reach <- make_reach(1)
   }
 
   trips_year <- if (!is.null(s$trips)) rep_len(s$trips, ny_yr) else {
@@ -346,6 +364,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
   trip_counter <- 0L
   for (yr in seq_len(ny_yr)) {
     true_b[yr, ] <- colSums(biomass)
+    if (!is.null(land) && range_by_year && yr > 1) reach <- make_reach(yr)
     if (is.null(s$trips_type)) {
       n_trips <- round(trips_year[yr] * stats::rlnorm(1, -sig_t^2 / 2, sig_t))
       trips_m <- stats::rmultinom(1, n_trips, month_w)[, 1]
@@ -453,6 +472,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
       ms <- do.call(rbind, month_sets)
       ms$hours <- stats::rlnorm(nrow(ms), log(s$hours_mean) - sig_h^2 / 2, sig_h)
       q_eff <- q_tac[ms$tactic, , drop = FALSE] * q_vessel[ms$vessel] * (ms$hours / s$hours_mean)
+      if (!is.null(s$efficiency_type)) q_eff <- q_eff * s$efficiency_type[yr, ms$vessel_type]
       noise <- matrix(rtweedie_cp(rep(1, length(q_eff)), s$tweedie_power, s$tweedie_phi),
                       nrow(ms))
       catch <- allocate_catch(b_av, ms$cell, q_eff * noise)
@@ -601,7 +621,7 @@ simulate_logbook <- function(settings = logbook_settings(), seed = NULL, plots =
 merge_logbook_settings <- function(settings) {
   if (!is.list(settings)) stop("`settings` must be a list.", call. = FALSE)
   def <- logbook_settings()
-  whole <- c("species", "tactics", "price", "trips", "trips_type", "closure", "vessel_types",
+  whole <- c("species", "tactics", "price", "trips", "trips_type", "efficiency_type", "closure", "vessel_types",
              "home", "loyalty", "landing")
   # earlier versions: `allowed` = home tactics without leaving them
   if (!is.null(settings$allowed) && is.null(settings$home)) {
@@ -643,6 +663,15 @@ merge_logbook_settings <- function(settings) {
     }
     s$trips_type <- tt
   }
+  if (!is.null(s$efficiency_type)) {
+    ef <- as.matrix(s$efficiency_type)
+    if (nrow(ef) != s$n_years || !all(names(s$vessel_types) %in% colnames(ef)) ||
+        any(!is.finite(ef[, names(s$vessel_types)]) | ef[, names(s$vessel_types)] <= 0)) {
+      stop("`efficiency_type` needs n_years rows and a positive column for every vessel type.",
+           call. = FALSE)
+    }
+    s$efficiency_type <- ef
+  }
   if (!is.null(s$landing)) {
     l <- s$landing
     vt <- names(s$vessel_types)
@@ -658,7 +687,13 @@ merge_logbook_settings <- function(settings) {
       stop("Every vessel type needs a site type with positive weight in `site_mix`.",
            call. = FALSE)
     }
-    if (!all(vt %in% names(l$range))) {
+    if (is.matrix(l$range)) {
+      if (nrow(l$range) != s$n_years || !all(vt %in% colnames(l$range)) ||
+          any(!is.finite(l$range[, vt]) | l$range[, vt] <= 0)) {
+        stop("A `landing$range` matrix needs n_years rows and a positive column for every vessel type.",
+             call. = FALSE)
+      }
+    } else if (!all(vt %in% names(l$range))) {
       stop("`landing$range` needs a value for every vessel type.", call. = FALSE)
     }
     if (!is.null(l$site_loyalty) &&
@@ -749,12 +784,19 @@ plot_logbook_om <- function(sim) {
 #' `settings$landing` is set), a range circle per site and vessel type, and the
 #' share of trips fished in each cell.
 #' @param sim Output of [simulate_logbook()] with landing sites.
+#' @param year Calendar year of the ranges drawn, where they change over time
+#'   (default: the last year).
 #' @return A ggplot.
 #' @export
-plot_landing_sites <- function(sim) {
+plot_landing_sites <- function(sim, year = NULL) {
   if (is.null(sim$sites)) stop("No landing sites in `sim`.", call. = FALSE)
   st <- sim$sites
   rng <- sim$settings$landing$range
+  if (is.matrix(rng)) {
+    i <- if (is.null(year)) nrow(rng) else match(as.character(year), rownames(rng))
+    if (is.na(i)) stop("`year` is not a year of the simulation.", call. = FALSE)
+    rng <- rng[i, ]
+  }
   th <- seq(-pi / 2, pi / 2, length.out = 60)
   circles <- do.call(rbind, lapply(names(rng), function(ty) {
     do.call(rbind, lapply(seq_len(nrow(st)), function(i) {

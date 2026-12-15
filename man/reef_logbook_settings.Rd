@@ -6,9 +6,12 @@
 \usage{
 reef_logbook_settings(
   q = 0.1,
-  q_species = c(7.12, 3.06, 3.47, 1.11),
+  q_species = c(7.11, 2.9, 3.23, 1.02),
   range = c(trap = 4, handline = 8, gillnet = 15),
   site_loyalty = c(trap = 0.95, handline = 0.9, gillnet = 0.6),
+  expansion = list(handline = list(start = 4, from = 1985, to = 2010), gillnet =
+    list(start = 7.5, from = 1995, to = 2020)),
+  efficiency = NULL,
   trips = floss_effort(),
   price = NULL
 )
@@ -20,11 +23,26 @@ reef_logbook_settings(
 The defaults were tuned with \code{\link[=tune_logbook_q]{tune_logbook_q()}} (seed 1) to a mean
 B/B0 over 2016-2025 of 0.35 (rabbitfish), 0.30 (emperor), 0.40
 (snapper) and 0.25 (shark), indicative values for the FLOSS reef
-reference scenario; \code{NULL} for the untuned gear selectivity.}
+reference scenario, with the default range expansion; \code{NULL} for the
+untuned gear selectivity.}
 
-\item{range}{Range by vessel type, in cells of 2 km.}
+\item{range}{Range by vessel type, in cells of 2 km: the final range when
+\code{expansion} is given.}
 
 \item{site_loyalty}{Share of trips from the home landing site, by type.}
+
+\item{expansion}{Range expansion over time (\code{NULL} for none): a named list
+by vessel type of \code{start} (range at the start, cells), \code{from} and \code{to}
+(years over which it grows linearly to \code{range}). The default lets hook
+and line double its range over 1985-2010 (onto the slope and the
+snapper) and gillnets over 1995-2020 (hotspots further along the coast):
+a shift in catch composition within the gear (targeting) and a hidden
+increase in fishing power, with the 2025 ranges unchanged.}
+
+\item{efficiency}{Optional hidden increase in catchability by gear, a
+named list by vessel type of \code{end} (multiplier reached), \code{from} and \code{to}
+(years), passed to \code{settings$efficiency_type}. Not identifiable from the
+logbook (see \code{\link[=simulate_logbook]{simulate_logbook()}}); \code{NULL} (default) for none.}
 
 \item{trips}{Trips by year and type, as from \code{\link[=floss_effort]{floss_effort()}}.}
 
@@ -62,6 +80,12 @@ markets, jetties). Trap and handline canoes have short ranges and fish
 in front of their home site; gillnetters range widest and are the least
 loyal to their landing site (migrant netters follow fish along the
 coast).
+\item \strong{Range expansion (targeting).} Hook and line doubles its range over
+1985-2010 (8 to 16 km), moving from the lagoon and reef onto the slope
+and the snapper; gillnets double theirs over 1995-2020 (15 to 30 km),
+reaching hotspots further along the coast. Catch composition within the
+gear shifts, and catch per trip rises without any change in the effort
+recorded.
 }
 
 The catchability defaults are tuned for these ranges, site loyalties and

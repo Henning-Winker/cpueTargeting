@@ -13,6 +13,12 @@
   (trap, hook and line, gillnet) of the FLOSS reef example; ranges trap 8 km,
   hook and line 16 km, gillnet 30 km; gillnetters least loyal to their
   landing site. `floss_effort()` gives the FLOSS effort shapes by gear.
+* Range expansion: `landing$range` may be a years x vessel types matrix
+  (`ramp_by_year()`), so a fleet reaches further grounds over time (a shift in
+  targeting and a hidden increase in fishing power); `efficiency_type` adds a
+  hidden catchability trend by vessel type. The reef settings expand hook and
+  line (1985-2010, onto the snapper on the slope) and gillnets (1995-2020,
+  hotspots along the coast).
 * `tune_logbook_q()` tunes species catchability to target depletion;
   `reef_mmsy_inputs()` turns a run into the tables of an mmsyFM system
   (seabed, carrying capacity, gear x depth metiers, sites, fleet, status).

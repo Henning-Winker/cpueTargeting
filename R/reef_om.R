@@ -88,6 +88,12 @@ floss_effort <- function(years = 1969:2025,
 #'   in front of their home site; gillnetters range widest and are the least
 #'   loyal to their landing site (migrant netters follow fish along the
 #'   coast).
+#' * **Range expansion (targeting).** Hook and line doubles its range over
+#'   1985-2010 (8 to 16 km), moving from the lagoon and reef onto the slope
+#'   and the snapper; gillnets double theirs over 1995-2020 (15 to 30 km),
+#'   reaching hotspots further along the coast. Catch composition within the
+#'   gear shifts, and catch per trip rises without any change in the effort
+#'   recorded.
 #'
 #' The catchability defaults are tuned for these ranges, site loyalties and
 #' trips; after changing them, retune with [tune_logbook_q()] (start from
@@ -102,8 +108,21 @@ floss_effort <- function(years = 1969:2025,
 #'   The defaults were tuned with [tune_logbook_q()] (seed 1) to a mean
 #'   B/B0 over 2016-2025 of 0.35 (rabbitfish), 0.30 (emperor), 0.40
 #'   (snapper) and 0.25 (shark), indicative values for the FLOSS reef
-#'   reference scenario; `NULL` for the untuned gear selectivity.
-#' @param range Range by vessel type, in cells of 2 km.
+#'   reference scenario, with the default range expansion; `NULL` for the
+#'   untuned gear selectivity.
+#' @param range Range by vessel type, in cells of 2 km: the final range when
+#'   `expansion` is given.
+#' @param expansion Range expansion over time (`NULL` for none): a named list
+#'   by vessel type of `start` (range at the start, cells), `from` and `to`
+#'   (years over which it grows linearly to `range`). The default lets hook
+#'   and line double its range over 1985-2010 (onto the slope and the
+#'   snapper) and gillnets over 1995-2020 (hotspots further along the coast):
+#'   a shift in catch composition within the gear (targeting) and a hidden
+#'   increase in fishing power, with the 2025 ranges unchanged.
+#' @param efficiency Optional hidden increase in catchability by gear, a
+#'   named list by vessel type of `end` (multiplier reached), `from` and `to`
+#'   (years), passed to `settings$efficiency_type`. Not identifiable from the
+#'   logbook (see [simulate_logbook()]); `NULL` (default) for none.
 #' @param site_loyalty Share of trips from the home landing site, by type.
 #' @param trips Trips by year and type, as from [floss_effort()].
 #' @param price Optional years x species price matrix.
@@ -117,9 +136,12 @@ floss_effort <- function(years = 1969:2025,
 #' sim$Plots$density
 #' plot_landing_sites(sim)
 #' }
-reef_logbook_settings <- function(q = 0.1, q_species = c(7.12, 3.06, 3.47, 1.11),
+reef_logbook_settings <- function(q = 0.1, q_species = c(7.11, 2.90, 3.23, 1.02),
                                   range = c(trap = 4, handline = 8, gillnet = 15),
                                   site_loyalty = c(trap = 0.95, handline = 0.9, gillnet = 0.6),
+                                  expansion = list(handline = list(start = 4, from = 1985, to = 2010),
+                                                   gillnet = list(start = 7.5, from = 1995, to = 2020)),
+                                  efficiency = NULL,
                                   trips = floss_effort(),
                                   price = NULL) {
   msy <- c(750, 1000, 600, 75)
@@ -156,6 +178,24 @@ reef_logbook_settings <- function(q = 0.1, q_species = c(7.12, 3.06, 3.47, 1.11)
   years <- as.numeric(rownames(trips))
   if (is.null(price)) price <- matrix(species$price, ny, nrow(species), byrow = TRUE)
   types <- c(trap = 30, handline = 25, gillnet = 15)
+  rng <- range[names(types)]
+  if (!is.null(expansion)) {
+    rng <- ramp_by_year(years, start = rng, end = rng)
+    for (ty in names(expansion)) {
+      e <- expansion[[ty]]
+      rng[, ty] <- ramp_by_year(years, start = c(x = e$start), end = c(x = range[[ty]]),
+                                from = e$from, to = e$to)[, 1]
+    }
+  }
+  eff <- NULL
+  if (!is.null(efficiency)) {
+    eff <- ramp_by_year(years, start = stats::setNames(rep(1, length(types)), names(types)),
+                        end = stats::setNames(rep(1, length(types)), names(types)))
+    for (ty in names(efficiency)) {
+      e <- efficiency[[ty]]
+      eff[, ty] <- ramp_by_year(years, start = c(x = 1), end = c(x = e$end), from = e$from, to = e$to)[, 1]
+    }
+  }
   site_types <- c("Beach", "Market", "Jetty")
   mix <- rbind(Beach = c(3, 1, 0.5), Market = c(1, 2, 2), Jetty = c(1, 2, 1))
   colnames(mix) <- names(types)
@@ -176,6 +216,7 @@ reef_logbook_settings <- function(q = 0.1, q_species = c(7.12, 3.06, 3.47, 1.11)
     vessel_cv = 0.25,
     entry_share = 0.3, creep = 0.01, exit_share = 0.2,
     trips_type = trips,
+    efficiency_type = eff,
     trips_cv = 0.15,
     effort_season_amp = 0.3,
     hours_mean = 6, hours_cv = 0.3,
@@ -191,7 +232,7 @@ reef_logbook_settings <- function(q = 0.1, q_species = c(7.12, 3.06, 3.47, 1.11)
                          x = 0.5, y = round(seq(3, 38, length.out = 8)),
                          stringsAsFactors = FALSE),
       site_mix = mix,
-      range = range[names(types)],
+      range = rng,
       site_loyalty = site_loyalty[names(types)],
       range_shape = "decay",
       cell_km = 2,
@@ -332,7 +373,8 @@ reef_mmsy_inputs <- function(sim, grounds = c(lagoon = 10, reef = 40, slope = In
     segment = types,
     vessels = as.numeric(table(factor(vs$vessel_type, types))),
     days = as.numeric(table(factor(tr$vessel_type, types))) / length(last),
-    range_km = as.numeric(s$landing$range[types]) * km,
+    range_km = as.numeric(if (is.matrix(s$landing$range)) s$landing$range[nrow(s$landing$range), types]
+                          else s$landing$range[types]) * km,
     site_loyalty = if (is.null(s$landing$site_loyalty)) 1 else as.numeric(s$landing$site_loyalty[types]),
     home = vapply(types, function(ty) paste(met$metier[met$vessel_type == ty], collapse = ";"), ""),
     stringsAsFactors = FALSE)
@@ -343,4 +385,28 @@ reef_mmsy_inputs <- function(sim, grounds = c(lagoon = 10, reef = 40, slope = In
                        dep = as.numeric(dep), stringsAsFactors = FALSE)
   list(cells = cells, distribution = dist, metiers = met, selectivity = sel, sites = sites,
        fleet = fleet, status = status, years = last)
+}
+
+#' Linear ramp of a setting by year
+#'
+#' A years x names matrix that holds `start` until `from`, changes linearly
+#' to `end` at `to` and holds it after: for a fishing range that expands
+#' (`landing$range`) or a hidden efficiency trend (`efficiency_type`) in
+#' [simulate_logbook()].
+#'
+#' @param years Calendar years (rows).
+#' @param start,end Named vectors of the values at the start and the end.
+#' @param from,to Years over which the value changes (default: the whole
+#'   period).
+#' @return A matrix with years as row names and `names(start)` as columns.
+#' @export
+#' @examples
+#' ramp_by_year(1990:2000, start = c(handline = 4), end = c(handline = 8),
+#'              from = 1992, to = 1998)
+ramp_by_year <- function(years, start, end, from = min(years), to = max(years)) {
+  if (!identical(names(start), names(end))) stop("`start` and `end` need the same names.", call. = FALSE)
+  w <- pmin(pmax((years - from) / max(to - from, 1e-9), 0), 1)
+  m <- outer(1 - w, start) + outer(w, end)
+  dimnames(m) <- list(years, names(start))
+  m
 }
