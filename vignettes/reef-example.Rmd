@@ -1,0 +1,314 @@
+---
+title: "A multi-gear coral-reef fishery: simulator and worked example"
+author: "Henning Winker<br><span style=\"font-size: 0.8em;\">FAO Fisheries and Aquaculture Division, Assessment and Management Team (NFIFM)<br><a href=\"mailto:henning.winker@fao.org\">henning.winker@fao.org</a></span>"
+output:
+  rmarkdown::html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    theme: readable
+vignette: >
+  %\VignetteIndexEntry{A multi-gear coral-reef fishery: simulator and worked example}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 4.5, dpi = 110,
+                      eval = requireNamespace("cluster", quietly = TRUE) &&
+                        requireNamespace("mgcv", quietly = TRUE))
+library(cpueTargeting)
+library(ggplot2)
+rdata <- getOption("cpueTargeting.rdata", "rdata")
+reps_file <- file.path(rdata, "reef_replicates.rds")
+```
+
+Small-scale coral-reef fisheries are multi-gear: the same species are caught
+by traps, hook and line and gillnets, each gear with its own grounds, its own
+selectivity and its own effort history, and canoes land at many small sites.
+This vignette sets up such a fishery with `simulate_logbook()` and
+standardises CPUE by gear, with the true biomass known.
+
+The fishery follows the reef example of FLOSS (four species, three fleets,
+FLOSS effort shapes and relative catchability by gear). The same fishery,
+with the same seabed, stocks, landing sites and ranges, is the
+`reef_system()` of [mmsyFM](https://github.com/henning-winker/mmsyFM), so a
+CPUE exercise here and a management exercise there share one fishery.
+
+* **Part 1** sets up the fishery: seabed and species, gears and effort,
+  landing sites, ranges and site loyalty.
+* **Part 2** standardises the hook-and-line CPUE of two-spot red snapper and
+  the gillnet CPUE of the blacktip reef shark.
+* **Part 3** shows how the standardisation models perform over replicate
+  simulations, for every species and gear.
+
+# Part 1. The fishery
+
+## Seabed and species
+
+The seabed is a narrow shelf, 60 km offshore by 80 km of coast in 2 km
+cells: lagoon and seagrass inshore (< 10 m), reef and reef edge (10-40 m),
+then the reef slope and offshore banks. Reef patches cover a third of the
+cells; the rest is sand and seagrass.
+
+```{r settings}
+s <- reef_logbook_settings()
+knitr::kable(s$species[, c("species", "habitat", "depth_mu", "r", "B0", "price")],
+             row.names = FALSE)
+```
+
+* **Whitespotted rabbitfish** (*Siganus sutor*): lagoon and seagrass; fast
+  (r = 1).
+* **Mahsena emperor** (*Lethrinus mahsena*): the broadest habitat, from the
+  lagoon to the banks; caught by all gears.
+* **Two-spot red snapper** (*Lutjanus bohar*): reef slope and banks.
+* **Blacktip reef shark** (*Carcharhinus melanopterus*): the reef edge; very
+  slow (r = 0.1); by-catch of gillnets and hook and line.
+
+B0 = 4 MSY / r with the FLOSS MSY values (750, 1,000, 600 and 75 t); r is
+indicative.
+
+## Gears and effort
+
+Each gear is a tactic with the FLOSS relative catchability (`relq`) of each
+species as its selectivity, and each vessel type fishes one gear only
+(loyalty 1): gear is a property of the canoe, and targeting happens within the
+gear, by where it fishes.
+
+```{r tactics}
+round(s$tactics, 2)
+```
+
+Effort is known by gear: `trips_type` gives each gear's trips per year, here
+in the shapes of the FLOSS reef fleets (`floss_effort()`). Traps develop
+early and stay; hook and line peaks in the 1990s and is cut back in 1998 and
+2002; gillnets increase late.
+
+```{r effort, fig.height = 3.5}
+eff <- floss_effort()
+ed <- data.frame(year = as.numeric(rownames(eff)), stack(as.data.frame(eff)))
+ggplot(ed, aes(year, values, colour = ind)) + geom_line(linewidth = 1) +
+  labs(x = "Year", y = "Trips per year", colour = "Gear") + theme_bw()
+```
+
+Catchability by species was tuned with `tune_logbook_q()` so that the mean
+B/B0 over 2016-2025 is 0.35 (rabbitfish), 0.30 (emperor), 0.40 (snapper) and
+0.25 (shark). These are indicative targets; to retune, e.g. after changing
+ranges or effort:
+
+```{r tune, eval = FALSE}
+target <- c(`Siganus sutor` = 0.35, `Lethrinus mahsena` = 0.30,
+            `Lutjanus bohar` = 0.40, `Carcharhinus melanopterus` = 0.25)
+tu <- tune_logbook_q(reef_logbook_settings(q_species = NULL), target,
+                     years = 2016:2025)
+s <- tu$settings
+```
+
+## Landing sites, ranges and site loyalty
+
+Eight landing sites (beaches, markets and jetties) lie along the coast. Each
+vessel has a home site; how far it fishes from the site decays with distance
+on the scale of its range, and the expected value of a cell is discounted
+accordingly:
+
+| Gear | Range | Site loyalty | Interpretation |
+|---|---|---|---|
+| Trap | 8 km | 0.95 | small canoes, fish in front of the village |
+| Hook and line | 8 km to 16 km (1985-2010) | 0.90 | from paddle to motorised canoes: onto the reef edge and slope |
+| Gillnet | 15 km to 30 km (1995-2020) | 0.60 | motorised; migrant netters follow fish along the coast |
+
+Site loyalty is the share of trips from the home site; the other trips leave
+from (and land at) the site with the best reachable grounds for the gear.
+
+**Range expansion.** The ranges of hook and line and gillnets grow over
+time (`expansion`, built with `ramp_by_year()`): engines, bigger canoes and
+GPS let the hook-and-line fleet move from the lagoon and reef onto the slope
+and the offshore banks, where the snapper lives, and let gillnetters reach
+hotspots further along the coast. Nothing in the recorded effort (trips,
+hours) shows it. It is a **targeting effect** within the gear (the catch
+composition shifts towards snapper) and a **hidden increase in fishing
+power** (better grounds per trip). A hidden efficiency trend that is the same
+for a whole fleet can be added with `efficiency`, but no standardisation of
+the logbook can separate it from abundance.
+
+```{r simulate}
+sim <- simulate_logbook(s, seed = 1)
+with(sim$trips, round(tapply(site != home_site, vessel_type, mean), 2))
+with(sim$trips, round(sapply(split(distance, vessel_type), quantile, c(0.5, 0.9)), 1))
+```
+
+```{r sites, fig.height = 5}
+plot_landing_sites(sim)
+```
+
+The hook-and-line catch shifts from emperor in the lagoon and on the reef
+to snapper on the slope as the range grows:
+
+```{r composition, fig.height = 3.5}
+hl_trips <- sim$trips$trip[sim$trips$vessel_type == "handline"]
+comp <- aggregate(kg ~ year + species, subset(sim$logbook, trip %in% hl_trips), sum)
+ggplot(comp, aes(year, kg, fill = species)) + geom_area(position = "fill") +
+  labs(x = "Year", y = "Share of hook-and-line catch", fill = NULL) + theme_bw()
+```
+
+The true biomass trajectories (relative to B0) follow the effort history
+and the range expansion: the line-caught species are fished down in the
+1990s and recover after the cuts, while the shark keeps declining as gillnet
+effort and range grow.
+
+```{r truth, fig.height = 3.5}
+B0 <- setNames(s$species$B0, s$species$species)
+tr <- sim$truth
+tr$dep <- tr$biomass / B0[as.character(tr$species)]
+ggplot(tr, aes(year, dep, colour = species)) + geom_line(linewidth = 1) +
+  labs(x = "Year", y = "Biomass / B0", colour = NULL) + theme_bw()
+```
+
+# Part 2. Standardising CPUE by gear
+
+The logbook reports trips, positions, hours and catch by species, not the
+gear. In a reef fishery the gear is known from the vessel register, so it is
+added to the logbook here, with the landing site:
+
+```{r logbook}
+lb <- merge(sim$logbook, sim$trips[c("trip", "vessel_type", "site")], by = "trip")
+names(lb)[names(lb) == "vessel_type"] <- "gear"
+table(lb$gear)
+```
+
+Indices are made by gear, for the gear that catches the species best, over
+1990-2025, from the trips with a reported position (about 2% have none).
+
+## Snapper, hook and line
+
+```{r snapper-data}
+hl <- cpue_data(subset(lb, gear == "handline" & year >= 1990 & !is.na(lon)),
+                year = "year", species = "species", catch = "kg", effort = "hours",
+                id = "trip", vessel = "vessel", lon = "lon", lat = "lat",
+                covariates = c("month", "site"))
+hl <- add_targeting(hl)
+tactic_table(hl)
+```
+
+Within the gear, the clusters separate trips to the lagoon (rabbitfish and
+emperor), the reef edge (emperor, shark) and the slope (snapper):
+
+```{r snapper-targeting, fig.height = 4}
+plot_targeting(hl)
+```
+
+```{r snapper-fit, fig.height = 4}
+fit_snp <- fit_cpue(hl, species = "Lutjanus bohar",
+                    models = c("Base", "Covariates", "DPC+S", "Cluster+S"),
+                    terms = c('s(month, bs = "cc", k = 6)', "site"))
+plot_index(fit_snp, true = logbook_truth(sim, "Lutjanus bohar"))
+```
+
+## Shark, gillnet
+
+```{r shark-fit, fig.height = 4}
+gn <- cpue_data(subset(lb, gear == "gillnet" & year >= 1990 & !is.na(lon)),
+                year = "year", species = "species", catch = "kg", effort = "hours",
+                id = "trip", vessel = "vessel", lon = "lon", lat = "lat",
+                covariates = c("month", "site"))
+gn <- add_targeting(gn)
+fit_brs <- fit_cpue(gn, species = "Carcharhinus melanopterus",
+                    models = c("Base", "Covariates", "DPC+S", "Cluster+S"),
+                    terms = c('s(month, bs = "cc", k = 6)', "site"))
+plot_index(fit_brs, true = logbook_truth(sim, "Carcharhinus melanopterus"))
+```
+
+> **Guidelines**
+>
+> * In a multi-gear fishery, standardise **by gear** (or with gear as a
+>   factor) before looking at targeting: gears differ in selectivity by an
+>   order of magnitude, and the gear mix changes over time.
+> * **Landing site** is a strong covariate for canoes with a short range: it
+>   carries where the fishing took place when positions are coarse or
+>   missing.
+> * **Migrant fishers** (low site loyalty) move effort between sites with
+>   abundance; the site effect then absorbs part of the abundance signal.
+
+# Part 3. Performance over replicates
+
+```{r reps-avail, include = FALSE}
+have_reps <- file.exists(reps_file)
+```
+
+The script `inst/scripts/run_reef.R` repeats Part 2 for every species and
+its main gear(s) over 10 simulations (seeds 1-10): rabbitfish (traps),
+emperor (hook and line and gillnets), snapper (hook and line) and shark
+(gillnets), years 1990-2025. Each index and the true biomass are scaled to
+their mean over the years; the error is log(index) - log(true).
+
+```{r reps, eval = have_reps, fig.height = 5}
+reps <- readRDS(reps_file)
+reps$err <- log(reps$relative) - log(reps$true_rel)
+reps$case <- paste0(reps$species, " (", reps$gear, ")")
+reps$model <- factor(reps$model, c("Nominal", "Base", "Covariates", "DPC+S", "Cluster+S"))
+rmse <- aggregate(err ~ case + model + seed, reps, function(e) sqrt(mean(e^2)))
+tab <- aggregate(err ~ case + model, rmse, median)
+knitr::kable(reshape(tab, idvar = "case", timevar = "model", direction = "wide"),
+             digits = 2, col.names = c("Species (gear)", levels(reps$model)),
+             caption = "Median over 10 replicates of the root mean squared log error, 1990-2025")
+ggplot(rmse, aes(model, err)) + geom_boxplot(outlier.size = 0.8) +
+  facet_wrap(~case, nrow = 1, labeller = label_wrap_gen(14)) +
+  labs(x = NULL, y = "RMSE of log index") + theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r reps-trend, eval = have_reps, results = "asis"}
+# Bias in the trend (percent per year: index minus truth), median over replicates
+slope <- function(y, t) unname(coef(lm(log(y) ~ t))[2])
+trend_bias <- function(lo, hi) {
+  rec <- reps[reps$year >= lo & reps$year <= hi, ]
+  tb <- do.call(rbind, lapply(split(rec, list(rec$case, rec$model, rec$seed), drop = TRUE),
+    function(d) data.frame(case = d$case[1], model = d$model[1],
+                           bias = 100 * (slope(d$relative, d$year) - slope(d$true_rel, d$year)),
+                           true = 100 * slope(d$true_rel, d$year))))
+  tt <- reshape(aggregate(bias ~ case + model, tb, median), idvar = "case",
+                timevar = "model", direction = "wide")
+  tt$true <- aggregate(true ~ case, tb, median)$true
+  tt
+}
+for (p in list(c(1990, 2010), c(2006, 2025))) {
+  cat(knitr::kable(trend_bias(p[1], p[2]), digits = 1, row.names = FALSE,
+        col.names = c("Species (gear)", levels(reps$model), "True trend"),
+        caption = sprintf("Trend %d-%d: bias of the index and true trend (%% per year)", p[1], p[2])),
+      sep = "\n")
+  cat("\n\n")
+}
+```
+
+```{r snapper-reps, eval = have_reps, fig.height = 3.5}
+sn <- subset(reps, species == "Lutjanus bohar" & gear == "handline" &
+             model %in% c("Base", "DPC+S", "Cluster+S"))
+traj <- aggregate(cbind(relative, true_rel) ~ model + year, sn, median)
+ggplot(traj, aes(year)) + geom_line(aes(y = true_rel), linewidth = 1.2, colour = "black") +
+  geom_line(aes(y = relative, colour = model), linewidth = 0.8) +
+  labs(x = "Year", y = "Relative index (median of 10)", colour = NULL,
+       title = "Snapper, hook and line: true biomass (black) and indices") + theme_bw()
+```
+
+**What the replicates show.**
+
+* **The range expansion makes the hook-and-line snapper index
+  hyperstable.** Over 1990-2010 the snapper declines by about 5% per year,
+  but as the fleet moves onto the slope its catch per trip holds up:
+  nominal and `Base` indices miss the decline by about 5% per year, and
+  `Covariates` (month, landing site) do not help. The catch-composition
+  models recover the trend (`DPC+S` and `Cluster+S` within 0.4% per year)
+  and halve the error over the series.
+* **Gillnet expansion matters less for the shark,** because the shark lives
+  on the reef edge everywhere along the coast; the targeting models still
+  lower the error (about 0.15 to 0.11).
+* **Where a gear fishes one habitat** (traps on rabbitfish) there is no
+  shift in composition to correct: the PCs absorb part of the abundance
+  signal (`DPC+S` slightly worse), the clusters do best.
+* `Base` equals the nominal index: a Tweedie GAM with year only reproduces
+  the mean CPUE by year.
+* A hidden efficiency trend common to a whole fleet
+  (`reef_logbook_settings(efficiency = )`) cannot be corrected from the
+  logbook: it moves catch rates of every species in every habitat together,
+  like abundance. It needs outside information (vessel or gear surveys).

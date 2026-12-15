@@ -1,5 +1,33 @@
 # cpueTargeting (development version)
 
+## Multi-gear reef logbook (FLOSS reef example)
+
+* `simulate_logbook()`: `trips_type`, a years x vessel types matrix of trips,
+  gives known effort histories by gear (each type makes its own trips instead
+  of a share of the total); landing-site loyalty (`landing$site_loyalty`,
+  also in `landing_settings()`): the other trips leave from the site with the
+  best reachable grounds, and `trips` and `landings` get `home_site`;
+  `shallow_depth` sets the shallow/deep habitat label.
+* `reef_logbook_settings()`: a coral-reef small-scale fishery with the four
+  species (rabbitfish, emperor, snapper, blacktip reef shark) and three gears
+  (trap, hook and line, gillnet) of the FLOSS reef example; ranges trap 8 km,
+  hook and line 16 km, gillnet 30 km; gillnetters least loyal to their
+  landing site. `floss_effort()` gives the FLOSS effort shapes by gear.
+* Range expansion: `landing$range` may be a years x vessel types matrix
+  (`ramp_by_year()`), so a fleet reaches further grounds over time (a shift in
+  targeting and a hidden increase in fishing power); `efficiency_type` adds a
+  hidden catchability trend by vessel type. The reef settings expand hook and
+  line (1985-2010, onto the snapper on the slope) and gillnets (1995-2020,
+  hotspots along the coast).
+* `tune_logbook_q()` tunes species catchability to target depletion;
+  `reef_mmsy_inputs()` turns a run into the tables of an mmsyFM system
+  (seabed, carrying capacity, gear x depth metiers, sites, fleet, status).
+* `vignettes/reef-example.Rmd` (worked example) and `inst/scripts/run_reef.R`
+  (replicates).
+* `fit_cpue()`: operations without a position no longer make the index of a
+  spatial model (`+S`) `NA`; they are left out of the spatial reference grid
+  (the spatial model itself drops them, as before).
+
 ## Consistency checks over the time series
 
 * `data_consistency()`: runs the three checks below on a `cpue_data` object

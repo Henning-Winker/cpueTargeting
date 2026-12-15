@@ -6,18 +6,23 @@
 \usage{
 landing_settings(
   vessel_types = c("demersal", "pelagic", "mixed"),
-  range = c(demersal = 10, pelagic = 30, mixed = 15)
+  range = c(demersal = 10, pelagic = 30, mixed = 15),
+  site_loyalty = NULL
 )
 }
 \arguments{
 \item{vessel_types}{Names of the vessel types (segments), which must match
 \code{settings$vessel_types}. The defaults fit \code{\link[=logbook_settings]{logbook_settings()}}.}
 
-\item{range}{Fishing range of each vessel type, in cells.}
+\item{range}{Fishing range of each vessel type, in cells: a named vector,
+or a matrix of years x vessel types for a range that changes over time.}
+
+\item{site_loyalty}{Share of each vessel type's trips that use its home
+landing site (default 1 for all types).}
 }
 \value{
 A list with \code{sites} (site, type, x, y in cells), \code{site_mix} (site
-types x vessel types), \code{range}, \code{range_shape}, \code{cell_km} and \code{calendar}
+types x vessel types), \code{range}, \code{site_loyalty}, \code{range_shape}, \code{cell_km} and \code{calendar}
 (\code{days_off}, ISO weekdays without fishing; \code{depart}, range of departure
 hours; \code{speed_kmh}).
 }
@@ -33,6 +38,21 @@ fishing day of the month, at most one trip per vessel and day where
 possible) and a landing hour (departure + hours fished + travel).
 }
 \details{
+\strong{Landing-site loyalty.} \code{site_loyalty} (by vessel type, default 1) is
+the share of a vessel's trips that leave from and land at its home site.
+The other trips move to a site chosen in proportion to its attractiveness
+for the vessel type: the sum over cells of expected value^\code{preference} x
+reach from the site. Migrant or nomadic fishers (e.g. gillnetters
+following fish along the coast) have low site loyalty; \code{trips$home_site}
+and \code{trips$site} then differ.
+
+\strong{Range expansion.} \code{range} may also be a matrix of ranges by year
+(rows, \code{n_years}) and vessel type (columns), e.g. from \code{\link[=ramp_by_year]{ramp_by_year()}}:
+motorisation, bigger boats or GPS let a fleet reach grounds further
+offshore or further along the coast over time. Its catch composition then
+shifts (a targeting effect) and its catch per trip can rise with no change
+in the effort recorded (a hidden increase in fishing power).
+
 With \code{landing = NULL} (default) the simulator is unchanged, seed for seed.
 }
 \examples{

@@ -46,6 +46,19 @@ still accepted and means \code{home} with loyalty 1.)
 \item \code{trips}: trips per year (default: an increase, cut by 20\% with the
 closure); \code{preference}: how strongly effort concentrates on the most
 valuable cells and tactics.
+\item \code{trips_type}: optional matrix of trips by year (rows, \code{n_years}) and
+vessel type (columns named as \code{vessel_types}), e.g. known effort
+histories by gear. It replaces \code{trips}: each type then makes its own
+number of trips (with lognormal noise \code{trips_cv}) instead of a share of
+the total in proportion to its active vessels.
+\item \code{shallow_depth}: depth (m) separating "shallow" from "deep" in the
+habitat label of \code{trips} (default 150).
+\item \code{efficiency_type}: optional matrix of catchability multipliers by year
+(rows) and vessel type (columns), e.g. from \code{\link[=ramp_by_year]{ramp_by_year()}}: a hidden
+increase in fishing power of a whole fleet (gear, engines, GPS,
+electronics) that the recorded effort does not show. It is the same for
+every vessel of a type in a year, so a standardisation by year cannot
+separate it from abundance.
 \item \code{closure}: year, depth range and tactics of a spatial closure (default:
 sediment gear banned deeper than 300 m from year 17).
 \item \code{logbook}: how trips are reported (see \code{\link[=simulate_logbook]{simulate_logbook()}}).
